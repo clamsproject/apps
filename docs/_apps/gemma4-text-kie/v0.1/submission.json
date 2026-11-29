@@ -1,0 +1,6 @@
+{
+  "time": "2026-11-29T00:42:34+00:00",
+  "submitter": "keighrim",
+  "image": "ghcr.io/clamsproject/app-gemma4-text-kie:v0.1",
+  "releasenotes": "first beta version of an app that extraced keyed information from text documents\n\n"
+}
