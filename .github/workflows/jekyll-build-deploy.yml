@@ -46,10 +46,11 @@ jobs:
         id: pages
         uses: actions/configure-pages@v4
       - name: Build Site with Jekyll
-        run: bundle exec jekyll build --baseurl "${{ steps.pages.outputs.base_path }}"
+        run: bundle exec jekyll build --baseurl "$BASE_PATH"
         working-directory: ./docs
         env:
           JEKYLL_ENV: production
+          BASE_PATH: ${{ steps.pages.outputs.base_path }}
       - name: Upload Artifact
         uses: actions/upload-pages-artifact@v3
         with:

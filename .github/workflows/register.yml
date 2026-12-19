@@ -32,6 +32,9 @@ on:
 env:
   APP_DIR_REPO: 'clamsproject/apps'
 
+permissions:
+  contents: read
+
 jobs:
   trigger:
     name: "✅ Validate the trigger and set the variables"
@@ -42,138 +45,247 @@ jobs:
       appcontainer: ${{ steps.set_repo.outputs.appcontainer }}
       appissue: ${{ steps.set_repo.outputs.appissue }}
       valid_trigger: ${{ steps.set_repo.outputs.valid_trigger }}
-    
+
     steps:
-      - name: "🏷 Set repo address and tag from submitted issue"
-        if: github.event_name == 'issues' && github.event.issue.title == 'CLAMS App Submission'
-        run: |
-          while IFS= read l; do
-            if [[ "$l" = NAME:* ]]; then
-              echo "app_repo=$(echo "$l" | awk -F ':' '{print $2}' | awk '{$1=$1;print $1}' | sed 's|^https://github.com/||g')" >> $GITHUB_ENV
-            elif [[ "$l" = TAG:* ]]; then
-              echo "app_tag=$(echo "$l" | awk -F ':' '{print $2}' | awk '{$1=$1;print $1}')" >> $GITHUB_ENV
-            elif [[ "$l" = CONTAINER:* ]]; then
-              echo "app_container=$(echo "$l" | awk -F ':' '{print $2}' | awk '{$1=$1;print $1}')" >> $GITHUB_ENV
-            fi
-          done <<< '${{ github.event.issue.body }}'
-          echo "app_issue=${{ github.event.issue.number }}" >> $GITHUB_ENV
-
-      - name: "🏷 Set repo address and tag from dispatch input"
-        if: github.event_name != 'issues'
-        run: |
-          echo "app_repo=$(echo ${{ inputs.repo }} | sed 's|^https://github.com/||g')" >> $GITHUB_ENV
-          echo "app_tag=${{ inputs.tag }}" >> $GITHUB_ENV
-          echo "app_container=${{ inputs.container }}" >> $GITHUB_ENV
-          echo "app_issue=0" >> $GITHUB_ENV
-
-      - name: "🕵 Sanity check for repo variables"
+      - name: "🕵 Set and validate repo address, tag and container"
         id: set_repo
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          INPUT_REPO: ${{ inputs.repo }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_CONTAINER: ${{ inputs.container }}
         run: |
-          if [ -z "${{ env.app_repo }}" ] || [ -z "${{ env.app_tag }}" ]; then
-            if [ ${{ github.event_name }} = 'issues' ] && [ ${{ github.event.issue.title }} = 'CLAMS App Submission' ]; then 
-              echo "submitted issue is ill-formed" >&2
-              exit 1
-            else
-              echo "valid_trigger=false" >> $GITHUB_OUTPUT
-            fi
-          else
-            echo "valid_trigger=true" >> $GITHUB_OUTPUT
-            echo "apprepo=${{ env.app_repo }}" >> $GITHUB_OUTPUT
-            echo "apptag=${{ env.app_tag }}" >> $GITHUB_OUTPUT
-            echo "appcontainer=${{ env.app_container }}" >> $GITHUB_OUTPUT
-            echo "appsubmitter=${{ github.actor }}" >> $GITHUB_OUTPUT
-            echo "appissue=${{ env.app_issue }}" >> $GITHUB_OUTPUT
-          fi
-  
-  generate:
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+
+          SUBMISSION_TITLE = 'CLAMS App Submission'
+          GITHUB_URL_PREFIX = 'https://github.com/'
+          # issue body field name -> variable name
+          FIELDS = {'NAME': 'repo', 'TAG': 'tag', 'CONTAINER': 'container'}
+          PATTERNS = {
+              'repo': r'[A-Za-z0-9._-]+/[A-Za-z0-9._-]+',
+              'tag': r'[A-Za-z0-9._][A-Za-z0-9._/+@-]*',
+              'container': r'[A-Za-z0-9._/:@+-]*',
+              'issue': r'[0-9]+',
+          }
+
+
+          def write_outputs(**outputs):
+              with open(os.environ['GITHUB_OUTPUT'], 'a') as out_f:
+                  for key, value in outputs.items():
+                      out_f.write(f'{key}={value}\n')
+
+
+          values = {'repo': '', 'tag': '', 'container': '', 'issue': '0'}
+          if os.environ['EVENT_NAME'] == 'issues':
+              if os.environ['ISSUE_TITLE'] != SUBMISSION_TITLE:
+                  write_outputs(valid_trigger='false')
+                  sys.exit(0)
+              for line in os.environ['ISSUE_BODY'].splitlines():
+                  key, _, value = line.partition(':')
+                  if key in FIELDS:
+                      # the value is the first word after the colon
+                      values[FIELDS[key]] = (value.split() or [''])[0]
+              values['issue'] = os.environ['ISSUE_NUMBER']
+          else:
+              for name in FIELDS.values():
+                  values[name] = os.environ[f'INPUT_{name.upper()}'].strip()
+          values['repo'] = values['repo'].removeprefix(GITHUB_URL_PREFIX)
+
+          invalid = [name for name, pattern in PATTERNS.items()
+                     if not re.fullmatch(pattern, values[name])]
+          if invalid:
+              sys.exit(f'ill-formed submission: {", ".join(invalid)}')
+          write_outputs(
+              valid_trigger='true',
+              apprepo=values['repo'],
+              apptag=values['tag'],
+              appcontainer=values['container'],
+              appissue=values['issue'],
+          )
+          PY
+
+  extract_metadata:
     name: "📝 Generate metadata files from app repo"
     needs: [trigger]
     if: needs.trigger.outputs.valid_trigger == 'true'
-    outputs:
-      appname: ${{ steps.create_branch.outputs.appname }}
-      appbranch: ${{ steps.create_branch.outputs.appbranch }}
-    
     runs-on: ubuntu-latest
-    
+    # this job runs code from the submitted app repository, so it gets a
+    # read-only token and no secrets
+    permissions:
+      contents: read
+
     defaults:
       run:
-        working-directory: ./main
-        
+        working-directory: ./app
+
     steps:
-      - name: "🛍 Checkout directory repository"
-        uses: actions/checkout@v3
-        with:
-          repository: ${{ env.APP_DIR_REPO }}
-          path: main
-          token: ${{ secrets.GH_CLAMSBOT_TOKEN }}
-          
       - name: "🐍 Setup Python"
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
 
       - name: "🛍 Checkout app repository"
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
         with:
           repository: ${{ needs.trigger.outputs.apprepo }}
           ref: ${{ needs.trigger.outputs.apptag }}
           path: app
-        
+          persist-credentials: false
+
       - name: "💉 Install clams sdk"
-        working-directory: ./app
         run: |
           pip install $(grep clams-python -h requirements.* | grep -vE "^#" | sort -r | head -n1)
-          
+
       - name: "🏷 Generate app metadata"
-        working-directory: ./app
+        env:
+          APP_TAG: ${{ needs.trigger.outputs.apptag }}
         run: |
-          # echo first try to run metadata.py without full dependency install, then install the full dependencies when it fails
-          python ./metadata.py > ../main/metadata.json || for f in requirements.*; do pip install -r ${f}; done && python ./metadata.py > ../main/metadata.json
-          echo "{\"time\": \"$(date -Iseconds)\", \
-            \"submitter\": \"${{ github.actor }}\", \
-            \"image\": \"${{ needs.trigger.outputs.appcontainer }}\", \
-            \"submitter\": \"${{ github.actor }}\" \
-            }" \ | jq > ../main/submission.json
-          if [[ $(git cat-file -t ${{ needs.trigger.outputs.apptag }}) == tag ]]; then \
-            cat ../main/submission.json | jq ". += {\"releasenotes\": $(git for-each-ref refs/tags/${{ needs.trigger.outputs.apptag }} --format='%(contents)' | jq -Rsa )}" > ../main/submission.json; fi
-          
-          
-      - name: "🏷 Prep more variables"
+          mkdir ../out
+          # first try to run metadata.py without full dependency install, then install the full dependencies when it fails
+          if ! python ./metadata.py > ../out/metadata.json; then
+            for f in requirements.*; do pip install -r "$f"; done
+            python ./metadata.py > ../out/metadata.json
+          fi
+          if [[ $(git cat-file -t "$APP_TAG") == tag ]]; then
+            git for-each-ref "refs/tags/$APP_TAG" --format='%(contents)' > ../out/releasenotes.txt
+          fi
+
+      - name: "📤 Upload metadata files"
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-metadata
+          path: out/
+          retention-days: 1
+
+  generate:
+    name: "🗞 Generate publication files and push them"
+    needs: [trigger, extract_metadata]
+    outputs:
+      appname: ${{ steps.create_branch.outputs.appname }}
+      appbranch: ${{ steps.create_branch.outputs.appbranch }}
+
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: ./main
+
+    steps:
+      - name: "🛍 Checkout directory repository"
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.APP_DIR_REPO }}
+          path: main
+          persist-credentials: false
+
+      - name: "🐍 Setup Python"
+        uses: actions/setup-python@v5
+
+      # the artifact comes from the job that ran untrusted code, so it is
+      # kept out of the checkout and only the expected files are read from it
+      - name: "📥 Download metadata files"
+        uses: actions/download-artifact@v4
+        with:
+          name: app-metadata
+          path: ${{ runner.temp }}/app-metadata
+
+      - name: "🏷 Validate metadata and prep more variables"
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}/app-metadata
+          APP_CONTAINER: ${{ needs.trigger.outputs.appcontainer }}
+          SUBMITTER: ${{ github.actor }}
         run: |
-          app_id=$( jq -r '.identifier' metadata.json )
-          echo "app_fullid=$app_id" >> $GITHUB_ENV
-          echo "app_shortname=$( echo $app_id | rev | cut -d'/' -f2 | rev )" >> $GITHUB_ENV
-          echo "app_version=$( echo $app_id | rev | cut -d'/' -f1 | rev )" >> $GITHUB_ENV
-          
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          # for the app name and version, which become path and branch names
+          NAME_PATTERN = r'[A-Za-z0-9][A-Za-z0-9._-]*'
+          artifact_dir = Path(os.environ['ARTIFACT_DIR'])
+
+
+          def read_artifact(name):
+              path = artifact_dir / name
+              if path.is_symlink() or not path.is_file():
+                  return None
+              return path.read_text(errors='replace')
+
+
+          metadata_text = read_artifact('metadata.json')
+          if metadata_text is None:
+              sys.exit('metadata.json is missing')
+          metadata = json.loads(metadata_text)
+          if not isinstance(metadata, dict):
+              sys.exit('metadata.json is not a json object')
+          # the identifier ends with `<app name>/<app version>`
+          names = str(metadata.get('identifier', '')).split('/')[-2:]
+          if len(names) != 2 or not all(
+                  re.fullmatch(NAME_PATTERN, name) for name in names):
+              sys.exit('invalid app identifier in metadata.json')
+
+          submission = {
+              'time': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+              'submitter': os.environ['SUBMITTER'],
+              'image': os.environ['APP_CONTAINER'],
+          }
+          releasenotes = read_artifact('releasenotes.txt')
+          if releasenotes is not None:
+              submission['releasenotes'] = releasenotes
+
+          Path('metadata.json').write_text(metadata_text)
+          with open('submission.json', 'w') as out_f:
+              json.dump(submission, out_f, indent=2, ensure_ascii=False)
+              out_f.write('\n')
+          with open(os.environ['GITHUB_ENV'], 'a') as out_f:
+              out_f.write(f'app_shortname={names[0]}\n')
+              out_f.write(f'app_version={names[1]}\n')
+          PY
+
       - name: "🗞 Generate HTML and JSON publication"
         run: |
           python scripts/metadata_markdown.py > index.md
-          dir="docs/_apps/${{ env.app_shortname }}/${{ env.app_version }}"
-          mkdir -p $dir
-          cp {metadata,submission}.json index.md $dir/
-          python scripts/index_page_data.py $dir
+          dir="docs/_apps/${app_shortname}/${app_version}"
+          mkdir -p "$dir"
+          cp {metadata,submission}.json index.md "$dir/"
+          python scripts/index_page_data.py "$dir"
           python scripts/app_pages.py
 
       - name: "🫙 Commit and push docs with generated files"
         id: create_branch
+        env:
+          APP_ISSUE: ${{ needs.trigger.outputs.appissue }}
+          GH_TOKEN: ${{ secrets.GH_CLAMSBOT_TOKEN }}
         run: |
-          app_name="${{ env.app_shortname }}.${{ env.app_version }}"
-          branch_name="register/${{ needs.trigger.outputs.appissue }}-$app_name"
+          app_name="${app_shortname}.${app_version}"
+          branch_name="register/${APP_ISSUE}-${app_name}"
           git config --local user.email "admin@clams.ai"
           git config --local user.name "clams-bot"
-          git checkout -b $branch_name
+          git checkout -b "$branch_name"
           git add docs
           git add -u docs
           git commit -m "adding metadata of $app_name"
-          git push origin $branch_name
-          echo "appname=$app_name" >> $GITHUB_OUTPUT
-          echo "appbranch=$branch_name" >> $GITHUB_OUTPUT
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::${auth}"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" push origin "$branch_name"
+          echo "appname=$app_name" >> "$GITHUB_OUTPUT"
+          echo "appbranch=$branch_name" >> "$GITHUB_OUTPUT"
 
   send_pr:
     name: "📦 Create PR to register the app"
     runs-on: ubuntu-latest
     needs: [trigger, generate]
+    permissions: {}
     steps:
       - name: "✍️ Start a new pr"
-        uses: octokit/request-action@v2.x
+        uses: octokit/request-action@02f5e7c637a73a3b12ed81015fa7fb5f11cc5d7d  # v2.x
         with:
           route: POST /repos/${{ env.APP_DIR_REPO }}/pulls
           title: 'App Submitted - ${{ needs.generate.outputs.appname }}'

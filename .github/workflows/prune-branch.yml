@@ -5,16 +5,26 @@ on:
     types:
       - closed
 
+permissions:
+  contents: write
+
 jobs:
   prune-branch:
     name: "🍂 Delete registration branch after PR is done"
-    if: startsWith( github.head_ref, 'register/' )
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith( github.head_ref, 'register/' )
     runs-on: ubuntu-latest
     
     steps:
       - name: "🚫 Delete branch"
-        uses: octokit/request-action@v2.x
-        with:
-          route: DELETE /repos/${{ github.repository }}/git/refs/heads/${{ github.head_ref }}
         env:
-          GITHUB_TOKEN: ${{ secrets.GH_CLAMSBOT_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if ! [[ "$HEAD_REF" =~ ^register/[0-9]+-[A-Za-z0-9._-]+$ ]]; then
+            echo "unexpected branch name: $HEAD_REF" >&2
+            exit 1
+          fi
+          gh api -X DELETE "repos/${REPO}/git/refs/heads/${HEAD_REF}"
