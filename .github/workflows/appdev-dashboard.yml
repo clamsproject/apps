@@ -8,6 +8,9 @@ on:
 env:
   APP_DIR_REPO: 'clamsproject/apps'
 
+permissions:
+  contents: read
+
 jobs:
   generate:
     name: "📝 Generate dashboard as a CSV file"
@@ -27,8 +30,10 @@ jobs:
           pip install PyGithub
           
       - name: "🗞 Generate dashboard CSV"
+        env:
+          GH_CLAMSBOT_TOKEN: ${{ secrets.GH_CLAMSBOT_TOKEN }}
         run: |
-          python scripts/appdev-dashboard.py ${{ secrets.GH_CLAMSBOT_TOKEN }} > clams-apps-repos.csv
+          python scripts/appdev-dashboard.py > clams-apps-repos.csv
 
       - name: "🫙 Commit and push if CSV is changed"
         run: |

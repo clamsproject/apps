@@ -8,8 +8,11 @@ on:
     types:
       - closed
 
+permissions:
+  issues: write
+  pull-requests: write
+
 jobs:
   call-unassign:
     name: "🤙 Call unassignment workflow"
     uses: clamsproject/.github/.github/workflows/repo-issue-close.yml@main
-    secrets: inherit

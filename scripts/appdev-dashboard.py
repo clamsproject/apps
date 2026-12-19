@@ -1,6 +1,7 @@
 import re
 import enum
 import json
+import os
 import sys
 import urllib.request
 from datetime import datetime
@@ -8,8 +9,8 @@ from datetime import datetime
 import requests
 from github import Github
 
-# using an access token
-CLAMS_BOT_PAT = sys.argv[1]
+# using an access token, from the environment or the first argument
+CLAMS_BOT_PAT = os.environ.get('GH_CLAMSBOT_TOKEN') or sys.argv[1]
 ORG = 'clamsproject'
 g = Github(CLAMS_BOT_PAT)
 o = g.get_organization(ORG)
