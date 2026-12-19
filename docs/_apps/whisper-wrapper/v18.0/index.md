@@ -2,12 +2,12 @@
 layout: posts
 classes: wide
 title: "Whisper Wrapper (v18.0)"
-date: 2026-11-09T02:35:19+00:00
+date: 2026-12-19T14:09:41+00:00
 ---
 ## About this version
 
 - Submitter: [keighrim](https://github.com/keighrim)
-- Submission Time: 2026-11-09T02:35:19+00:00
+- Submission Time: 2026-12-19T14:09:41+00:00
 - Prebuilt Container Image: [ghcr.io/clamsproject/app-whisper-wrapper:v18.0](https://github.com/clamsproject/app-whisper-wrapper/pkgs/container/app-whisper-wrapper/v18.0)<button class="copy-btn" data-clip="ghcr.io/clamsproject/app-whisper-wrapper:v18.0" title="Copy image tag" aria-label="Copy image tag">&#128203;</button>
 - Release Notes
 
