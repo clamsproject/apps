@@ -57,9 +57,7 @@ class AppRepo(object):
 app_repos = []
 app_json = json.loads(urllib.request.urlopen('https://raw.githubusercontent.com/clamsproject/apps/main/docs/_data/apps.json').read().decode('utf8'))
 registered_repos = set(app['url'] for app in app_json)
-latest_sdk_ver = json.loads(urllib.request.urlopen(
-    'https://api.github.com/repos/clamsproject/clams-python/tags?per_page=1'
-).read().decode('utf8'))[0]['name']
+latest_sdk_ver = o.get_repo('clams-python').get_tags()[0].name
 lmjr, lmnr, lpat = list(map(int, latest_sdk_ver.split('.')))
 sys.stdout.write(f'repo,in_appdir,sdk-in-use,sdk-status (latest: {latest_sdk_ver}),main_branch,last_commit,start_date\n')
 for r in o.get_repos():
